@@ -343,7 +343,9 @@ export class ObsWebSocketServer {
       if (!client.upgraded) this.dropClient(client)
     }, HANDSHAKE_TIMEOUT_MS)
 
-    socket.on('data', (chunk) => this.onData(client, chunk))
+    // Node 26 types widen a socket's `data` payload to `Buffer | string`
+    // (setEncoding is never used here, but the listener must accept both).
+    socket.on('data', (chunk) => this.onData(client, typeof chunk === 'string' ? Buffer.from(chunk) : chunk))
     socket.on('error', () => this.dropClient(client))
     socket.on('close', () => this.dropClient(client, true))
   }

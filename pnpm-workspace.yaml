@@ -1,6 +1,24 @@
-# Electron ships prebuilt binaries through install scripts, which pnpm blocks by
-# default. These entries let a fresh `pnpm install` fetch them.
+# pnpm blocks dependency install scripts by default; only these may run.
+# esbuild's postinstall installs the native binary the test harness bundles with,
+# and electron-winstaller's fetches the 7z it unpacks. Electron 45+ has no
+# postinstall of its own, so its entry is a no-op kept for older versions.
 allowBuilds:
   electron: true
   esbuild: true
   electron-winstaller: true
+
+# Isolated node_modules keeps the packaged app tree small; the app has no runtime
+# dependencies (Electron is bundled by electron-builder). Peers are installed
+# without failing the install — the app owns no peer contract of its own.
+nodeLinker: isolated
+strictPeerDependencies: false
+
+# Supply-chain guard: only resolve a version that has already been on the
+# registry for five days (7200 minutes), so a compromised fresh publish cannot
+# reach a routine install. Bypass for a single command with
+# `pnpm --config.minimumReleaseAge=0 ...`.
+minimumReleaseAge: 7200
+
+# `package.json` pins the toolchain in `engines`; with this on, a mismatched
+# Node or pnpm fails the install instead of printing a warning and continuing.
+engineStrict: true

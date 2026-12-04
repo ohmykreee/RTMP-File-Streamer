@@ -93,7 +93,7 @@ jobs:
         with:
           # Exact version, matching local development: a floating `26` would let the
           # compiler (and its lib types) drift between CI and a local run.
-          node-version: 26.7.0
+          node-version: 26.14.0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -191,7 +191,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26.7.0
+          node-version: 26.14.0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6

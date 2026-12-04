@@ -1,13 +1,15 @@
 import { resolve } from 'node:path'
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 const shared = resolve(__dirname, 'src/shared')
 
 export default defineConfig({
+  // electron-vite 6 externalizes package.json dependencies by default
+  // (`build.externalizeDeps`), so the deprecated `externalizeDepsPlugin` is gone.
+  // This app has no runtime dependencies; every import is electron or a Node builtin.
   main: {
-    plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {
         '@shared': shared,
@@ -18,13 +20,12 @@ export default defineConfig({
       outDir: 'out/main',
       sourcemap: true,
       minify: false,
-      rollupOptions: {
+      rolldownOptions: {
         input: { index: resolve(__dirname, 'src/main/index.ts') }
       }
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: { '@shared': shared }
     },
@@ -32,7 +33,7 @@ export default defineConfig({
       outDir: 'out/preload',
       sourcemap: true,
       minify: false,
-      rollupOptions: {
+      rolldownOptions: {
         input: { index: resolve(__dirname, 'src/preload/index.ts') }
       }
     }
@@ -50,7 +51,7 @@ export default defineConfig({
       outDir: resolve(__dirname, 'out/renderer'),
       sourcemap: true,
       target: 'chrome130',
-      rollupOptions: {
+      rolldownOptions: {
         input: { index: resolve(__dirname, 'src/renderer/index.html') }
       }
     }

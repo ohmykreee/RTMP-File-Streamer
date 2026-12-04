@@ -43,7 +43,7 @@ jobs:
         with:
           # Exact version, matching local development: a floating `26` would let the
           # compiler (and its lib types) drift between CI and a local run.
-          node-version: 26.7.0
+          node-version: 26.14.0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -57,9 +57,9 @@ jobs:
       # postinstall is what puts the native binary in place, and `test:unit` bundles
       # its modules with esbuild.
       #
-      # The cost is Electron's ~368 MB binary, which this job never launches. Paying it
-      # is the deliberate trade: one dependency-resolution rule for all three workflows
-      # instead of a flag that silently changes what "install" means.
+      # The job never launches Electron, and since Electron 45 the package has no
+      # postinstall at all — it downloads its binary on the first `require` — so the
+      # gate no longer pays for that ~368 MB download just to run the Node tests.
       - name: Prepare workspace
         run: pnpm ci
 

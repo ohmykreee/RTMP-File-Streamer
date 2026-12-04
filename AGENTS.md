@@ -78,7 +78,7 @@ pnpm exec electron-builder --mac   --x64 --dir --config electron-builder.config.
 
 非 x64 产物目录带架构后缀（`win-arm64-unpacked` / `linux-arm64-unpacked` / `mac-arm64`），x64 是 `win-unpacked` / `linux-unpacked` / `mac`。electron-builder 自行下载目标平台的 Electron dist。
 
-工具链 Node `26.7.0` / pnpm `12.8.1`（`engines`，CI 同样钉住）。`test:unit` 现场打包被测模块，不需要先 build；`test:e2e` 需要 `out/`。个别阈值贴着实测值（缓冲领先量），偶发波动先单独重跑一次再判断回归。
+工具链 Node `26.14.0`（26 LTS）/ pnpm `12.8.1`（`engines`，CI 同样钉住）。`test:unit` 现场打包被测模块，不需要先 build；`test:e2e` 需要 `out/`。个别阈值贴着实测值（缓冲领先量），偶发波动先单独重跑一次再判断回归。
 
 ## 不能动的约束
 
@@ -112,6 +112,7 @@ pnpm exec electron-builder --mac   --x64 --dir --config electron-builder.config.
 - **`String.replace` 替换串里的 `$` 是反向引用**（`$1`、`$&`）：用函数式替换 `replace(re, () => literal)`，否则会静默写出错行。
 - **改完文案 / 代码要跑 `pnpm test:unit`**：`test/*.bundle.mjs` 是从源码现场打包的生成物，单独跑 `node test/harness.mjs` 会用旧 bundle 得出假结论。
 - **起 Electron 一律经 `electronEnv()`（`test/harness-util.mjs`）拿环境**：宿主若把 `ELECTRON_RUN_AS_NODE=1` 导出给子进程，Electron 会以纯 Node 启动，没有窗口与 CDP，命令行开关回 `bad option: --…` 后立即退出（退出码 9）。该函数同时清掉 `NODE_OPTIONS`、`ELECTRON_NO_ATTACH_CONSOLE` 并置 `STREAMER_E2E=1`；不要在调用点自己拼 `process.env`。
+- **Electron 45 起没有 postinstall**：二进制在第一次 `require('electron')` 时下载（大约 100 MB）。`test/e2e.mjs` 用 `createRequire(...)('electron')` 取路径，**不要写死 `node_modules/electron/dist/electron.exe`**，否则全新安装后直接跑 e2e 会 ENOENT。
 - **`fd 1` 是二进制**：不要 `setEncoding`、不要挂第二个 `data` 监听 —— 这是「ingest 收到 0 字节」的全部原因。挂 `data` 前想清楚要不要 pause：`on('data')` 让流进入 flowing，之后 `pause()` 已经晚了。
 - **kill 是异步的**：被杀进程的数据与 exit 事件还会到达；不按身份过滤会污染转发流、把完成事件算到别的段上。
 - **打包被测模块用 esbuild 的 JS API（`require('esbuild').buildSync()`），不要找 CLI**：`.bin/esbuild` 不存在，`esbuild/bin/esbuild` 的磁盘格式随平台变（ELF / sh / `.cmd`），猜错就报 SyntaxError。`esbuild` 必须是直接依赖（否则 CI 缺 `@esbuild/<platform>` 平台包）；**不要用 `--ignore-scripts`** 绕 build script（postinstall 正是安装平台二进制的一步）。

@@ -15,13 +15,17 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { electronEnv, killStrays } from './harness-util.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
-const electron = path.join(root, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
+// Electron 45 dropped its postinstall and downloads the platform binary on the
+// package's first `require`. Ask the package for the path instead of assuming
+// `dist/` exists, so a fresh `pnpm install` can go straight to `pnpm test:e2e`.
+const electron = createRequire(import.meta.url)('electron')
 
 /** name -> { script, how, budget, env } ; `how: 'electron-app'` boots the real app. */
 const SUITES = {
