@@ -2,7 +2,9 @@
 # signs a build-provenance attestation for each one, and creates a DRAFT release
 # with those archives and their attestation links. Publishing the draft is a
 # separate, manual step so the changelog can be written and reviewed before
-# release immutability locks the assets.
+# release immutability locks the assets. The draft is authored by the
+# repository's own GitHub App (`kre3-helper`), not `github-actions[bot]`; the
+# attestations stay bound to this workflow's OIDC identity either way.
 #
 # Tag-driven on purpose. The tag is what the archives are built from, and it is
 # also what `scripts/build-info.mjs` reads to call a build a release instead of
@@ -283,8 +285,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      # Create the release and upload its assets.
-      contents: write
+      # Checkout only. The release and its assets are written with the GitHub
+      # App's installation token below, so this job no longer needs
+      # `contents: write` for itself — the identity that publishes is the App.
+      contents: read
     steps:
       # Needed only to resolve the previous tag for the compare link.
       - name: Checkout repo
@@ -372,9 +376,29 @@ jobs:
           } > release-body.md
           cat release-body.md
 
+      # The draft is created as this repository's own GitHub App (`kre3-helper`,
+      # App ID 6101271, installed on this repository only) instead of as
+      # `github-actions[bot]`, so the release author is the App. The App ID is
+      # public; the only secret is `RELEASE_APP_PRIVATE_KEY` (the App's .pem).
+      # The installation token is narrowed to this repository and to
+      # `contents: write`, and is revoked when the job ends. AGENTS.md has the
+      # one-time App setup.
+      - name: Create a release token for the App
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: 6101271
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Create the draft release
         uses: softprops/action-gh-release@v3
         with:
+          # The App token, not GITHUB_TOKEN: this is what makes the App the
+          # author and lets the release be attributed to it.
+          token: ${{ steps.app-token.outputs.token }}
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ${{ steps.meta.outputs.tag }}
           body_path: release-body.md
