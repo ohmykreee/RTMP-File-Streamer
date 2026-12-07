@@ -1,33 +1,73 @@
-# Publishing a release: build the portable archives and attach them to that
-# release.
+# Publishing a release: pushing a version tag builds the portable archives,
+# signs a build-provenance attestation for each one, and creates a DRAFT release
+# with those archives and their attestation links. Publishing the draft is a
+# separate, manual step so the changelog can be written and reviewed before
+# release immutability locks the assets.
 #
-# Triggered by `release: created` — publishing a release is the act that says
-# "these artifacts are the release". `build.yml` covers the push-to-main case and
-# stops at the artifact; this one is the only place that writes to a release.
+# Tag-driven on purpose. The tag is what the archives are built from, and it is
+# also what `scripts/build-info.mjs` reads to call a build a release instead of
+# a nightly (`git tag --points-at HEAD`); every packaging job therefore checks
+# out full history WITH the tag, because a shallow clone without the tag ref
+# silently produces archives that present themselves as nightly. A merge to
+# `main` stays a build (`build.yml`); this workflow is the only place that
+# writes to a release.
 #
-# Same build layout as `build.yml`: every Windows/Linux architecture is its own
-# Ubuntu job, cross-built (see the matrix there), and macOS on its own runner
-# with both archs (`macos-latest` is Apple silicon, so the Apple-silicon leg is
-# native there and the Intel leg is cross-compiled).
+# Same matrix and build steps as `build.yml`, with the tag gate (`version`) in
+# front and an attestation step in each packaging job. The two matrices must
+# stay in sync, and `build.yml`'s header explains the shape (one self-contained
+# job per architecture, cross-built on Ubuntu; macOS on its own runner because
+# electron-builder refuses to build darwin anywhere else).
+#
+# There is no `workflow_dispatch`: a run without a tag cannot be a release, and
+# `build.yml` already proves the whole packaging matrix on `main`. A failed leg
+# is re-run from that run's page in the Actions UI.
 #
 # The gate is the same file `build.yml` uses (`checks.yml`: typecheck + backend
-# tests, Ubuntu only). Only the last job differs — this workflow attaches the
-# archives to the release, `build.yml` stops at the artifacts.
+# tests, Ubuntu only). Only the last job differs: this workflow turns the
+# archives into a draft release, `build.yml` stops at the artifacts.
 name: Release
 
 on:
-  release:
-    types: [created]
-  workflow_dispatch:
+  push:
+    tags:
+      - 'v*.*.*'
 
 permissions:
-  # Required for softprops/action-gh-release to upload assets to the release the
-  # event carries.
-  contents: write
+  # Reading is all every job needs except the draft job, which writes the
+  # release and grants itself `contents: write`; the packaging jobs add the two
+  # attestation permissions they need.
+  contents: read
 
 jobs:
+  # A tag that disagrees with `package.json` would publish archives whose About
+  # panel reports a different version than the release they are attached to
+  # (`scripts/build-info.mjs` freezes the package.json version at build time;
+  # `pnpm bump` is what moves that number). Caught here, before the test gate and
+  # before six packaging runners are spent on a mislabelled release.
+  version:
+    name: version gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@master
+
+      - name: Check the tag matches package.json
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          # The runner's preinstalled Node is enough: this only parses JSON, it
+          # does not compile anything with the pinned toolchain.
+          version="$(node -p "require('./package.json').version")"
+          if [[ "${tag}" != "v${version}" ]]; then
+            echo "::error::tag ${tag} does not match package.json version ${version}"
+            exit 1
+          fi
+          echo "releasing v${version}"
+
   checks:
     name: checks
+    needs: version
     uses: ./.github/workflows/checks.yml
 
   # Same matrix as `build.yml`'s packaging job; the two must stay in sync, and
@@ -58,9 +98,22 @@ jobs:
             outdir: linux-arm64-unpacked
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      # Checkout reads the source; OIDC signs the attestation and
+      # `attestations: write` stores it with the repository.
+      contents: read
+      id-token: write
+      attestations: write
     steps:
+      # Full history, not the default single commit: `scripts/build-info.mjs`
+      # decides nightly-vs-release from the tags pointing at HEAD, so the tag
+      # must exist locally or the archive is labelled nightly (and the About
+      # panel reports the wrong channel). `build.yml`'s jobs need no tags and
+      # stay shallow.
       - name: Checkout repo
         uses: actions/checkout@master
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -98,11 +151,33 @@ jobs:
           esac
           ls -lh "dist/${name}.zip"
 
+      # Sign the archive before it is uploaded, so the attestation describes the
+      # file that ends up on the release. The bundle stays in GitHub's
+      # attestation store; users verify the downloaded asset with
+      # `gh attestation verify <archive> --repo <owner>/<repo>`.
+      - name: Attest the release archive
+        id: attest
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/rtmp-file-streamer-${{ matrix.platform }}-${{ matrix.arch }}.zip
+
+      # The draft job needs both the file name and its attestation URL. Matrix
+      # jobs cannot expose outputs reliably, so this travels as a small text
+      # file inside the same artifact as the archive.
+      - name: Record the attestation URL
+        run: |
+          set -euo pipefail
+          archive="rtmp-file-streamer-${{ matrix.platform }}-${{ matrix.arch }}.zip"
+          printf '%s\t%s\n' "${archive}" "${{ steps.attest.outputs.attestation-url }}" \
+            > "dist/attestation-${{ matrix.platform }}-${{ matrix.arch }}.txt"
+
       - name: Upload the build
         uses: actions/upload-artifact@v7
         with:
           name: rtmp-file-streamer-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/rtmp-file-streamer-${{ matrix.platform }}-${{ matrix.arch }}.zip
+          path: |
+            dist/rtmp-file-streamer-${{ matrix.platform }}-${{ matrix.arch }}.zip
+            dist/attestation-${{ matrix.platform }}-${{ matrix.arch }}.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -125,9 +200,17 @@ jobs:
             outdir: mac-arm64
     runs-on: macos-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
+      # Full history with the tag, for the same reason as the packaging job
+      # above: the tag is what makes this build report itself as a release.
       - name: Checkout repo
         uses: actions/checkout@master
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -167,26 +250,50 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent --norsrc "$app" dist/rtmp-file-streamer-mac${{ matrix.suffix }}.zip
           ls -lh dist/
 
+      - name: Attest the release archive
+        id: attest
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/rtmp-file-streamer-mac${{ matrix.suffix }}.zip
+
+      - name: Record the attestation URL
+        run: |
+          set -euo pipefail
+          archive="rtmp-file-streamer-mac${{ matrix.suffix }}.zip"
+          printf '%s\t%s\n' "${archive}" "${{ steps.attest.outputs.attestation-url }}" \
+            > "dist/attestation-mac${{ matrix.suffix }}.txt"
+
       - name: Upload the macOS build
         uses: actions/upload-artifact@v7
         with:
           name: rtmp-file-streamer-mac${{ matrix.suffix }}
-          path: dist/rtmp-file-streamer-mac${{ matrix.suffix }}.zip
+          path: |
+            dist/rtmp-file-streamer-mac${{ matrix.suffix }}.zip
+            dist/attestation-mac${{ matrix.suffix }}.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
-  # The one job that makes this workflow different from `build.yml`. It runs on
-  # both triggers so a manual run still proves all six archives were produced
-  # and collected; only the upload itself is reserved for a real release event,
-  # because a dispatch carries no release to attach to.
-  attach:
-    name: attach to release
+  # Runs once every archive is built and attested. The release starts as a
+  # draft: the changelog placeholder is edited in the GitHub UI, then publishing
+  # it is the act that makes these six archives the release.
+  draft:
+    name: draft release
     needs: [portable, portable-macos]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Create the release and upload its assets.
+      contents: write
     steps:
-      # One download step for all six archives, so they are attached in a single
-      # release update instead of six racing ones.
+      # Needed only to resolve the previous tag for the compare link.
+      - name: Checkout repo
+        uses: actions/checkout@master
+        with:
+          fetch-depth: 0
+
+      # One download step for all six archives, so they are attached in a
+      # single release update instead of six racing ones.
       - name: Download the portable artifacts
         uses: actions/download-artifact@v8
         with:
@@ -197,11 +304,83 @@ jobs:
       - name: List what will be attached
         run: ls -lh dist
 
-      - name: Attach to release
-        if: github.event_name == 'release'
+      # `fail_on_unmatched_files` below only catches "nothing at all". A matrix
+      # leg that packaged into the wrong folder would still leave the others
+      # intact, so the expected count is asserted first.
+      - name: Check all six archives arrived
+        run: |
+          set -euo pipefail
+          count="$(find dist -maxdepth 1 -name 'rtmp-file-streamer-*.zip' | wc -l)"
+          if [[ "${count}" -ne 6 ]]; then
+            echo "::error::expected 6 archives, found ${count}"
+            find dist -maxdepth 1 -name '*.zip' -print
+            exit 1
+          fi
+
+      - name: Resolve the previous tag
+        id: meta
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          # The nearest v* tag reachable from the tagged commit's parent; on a
+          # repository whose first release is this tag, the root commit stands
+          # in for it so the compare link still renders.
+          previous="$(git describe --tags --abbrev=0 --match 'v*' "${tag}^" 2>/dev/null || true)"
+          if [[ -z "${previous}" ]]; then
+            previous="$(git rev-list --max-parents=0 HEAD | tail -n1)"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "previous=${previous}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate the draft body
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          PREVIOUS_TAG: ${{ steps.meta.outputs.previous }}
+        run: |
+          set -euo pipefail
+          {
+            echo '<!-- Write the release notes here, in English: one line per'
+            echo '     change, grouped under UI / Backend / CI/CD / Chores / Docs,'
+            echo '     dropping any category with no entries. -->'
+            echo '- <Edit the changelog here>'
+            echo
+            echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREVIOUS_TAG}...${TAG}"
+            echo
+            echo '---'
+            echo
+            echo '### Attestations'
+            echo
+            echo 'Verify a downloaded archive with `gh attestation verify <archive> --repo '"${GITHUB_REPOSITORY}"'`.'
+            echo
+            # One line per target, in a fixed order (macOS last, as in the
+            # matrix). A missing metadata file means a leg silently failed to
+            # record its attestation — fail instead of publishing an incomplete
+            # list.
+            for target in win-amd64 win-arm64 linux-amd64 linux-arm64 mac-intel mac; do
+              meta="dist/attestation-${target}.txt"
+              if [[ ! -f "${meta}" ]]; then
+                echo "::error::missing attestation metadata: ${meta}"
+                exit 1
+              fi
+              IFS=$'\t' read -r asset url < "${meta}"
+              if [[ -z "${asset}" || -z "${url}" ]]; then
+                echo "::error::empty attestation metadata: ${meta}"
+                exit 1
+              fi
+              printf -- '- %s: %s\n' "${asset}" "${url}"
+            done
+          } > release-body.md
+          cat release-body.md
+
+      - name: Create the draft release
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/*.zip
-          # A missing archive means a platform silently produced nothing: fail rather
-          # than publish a release that is missing one of the six.
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          body_path: release-body.md
+          draft: true
+          files: |
+            dist/*.zip
+          # A missing archive means a target silently produced nothing: fail
+          # rather than publish a draft that is missing one of the six.
           fail_on_unmatched_files: true

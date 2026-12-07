@@ -14,6 +14,7 @@
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -299,6 +300,92 @@ console.log('\n=== 1b. credential redaction ===')
     whipOutput === 'handshake failed for -authorization *****',
     whipOutput
   )
+}
+
+console.log('\n=== 1c. version bump tool ===')
+{
+  // `pnpm bump` edits the field the release tag must match AND the same number
+  // wherever the three READMEs quote it, so the checks cover both: a dry run
+  // must leave every file byte-identical, a version that is not newer must not
+  // be accepted, and a real write must carry the READMEs along.
+  const script = path.join(root, 'scripts', 'bump-version.mjs')
+  const manifestPath = path.join(root, 'package.json')
+  const manifestBefore = fs.readFileSync(manifestPath, 'utf8')
+  const version = JSON.parse(manifestBefore).version
+  const readmes = ['README.md', 'docs/README.en.md', 'docs/README.ja.md']
+
+  const check = await run(process.execPath, [script, '--check'])
+  record(
+    'bump --check accepts the version and lists the three READMEs',
+    check.code === 0 &&
+      check.stdout.includes(`Version: ${version} (package.json)`) &&
+      readmes.every((file) => check.stdout.includes(file)) &&
+      fs.readFileSync(manifestPath, 'utf8') === manifestBefore,
+    check.code === 0 ? `version ${version}, ${readmes.length} documents` : check.stderr.trim()
+  )
+
+  // `patch` is the suggestion the prompt offers, so it is the branch worth
+  // pinning: it must be the next patch of whatever the manifest currently says.
+  const plain = /^(\d+)\.(\d+)\.(\d+)$/.exec(version)
+  const expectedPatch = plain ? `${plain[1]}.${plain[2]}.${Number(plain[3]) + 1}` : null
+  const dryRun = await run(process.execPath, [script, '--set', 'patch', '--dry-run', '--yes'])
+  record(
+    'bump --dry-run plans the next patch and writes nothing',
+    dryRun.code === 0 &&
+      dryRun.stdout.includes(`${version} -> ${expectedPatch ?? ''}`) &&
+      readmes.every((file) => dryRun.stdout.includes(file)) &&
+      fs.readFileSync(manifestPath, 'utf8') === manifestBefore,
+    dryRun.code === 0 ? `${version} -> ${expectedPatch ?? '?'}` : dryRun.stderr.trim()
+  )
+
+  const older = plain && Number(plain[3]) > 0 ? `${plain[1]}.${plain[2]}.${Number(plain[3]) - 1}` : version
+  const backwards = await run(process.execPath, [script, '--set', older, '--dry-run', '--yes'])
+  record(
+    'bump refuses a version that is not newer',
+    backwards.code === 1 && backwards.stderr.includes('must be greater than current') && fs.readFileSync(manifestPath, 'utf8') === manifestBefore,
+    backwards.stderr.trim()
+  )
+
+  const malformed = await run(process.execPath, [script, '--set', 'not-a-version', '--dry-run', '--yes'])
+  record(
+    'bump rejects a malformed version',
+    malformed.code === 1 && malformed.stderr.includes('not a valid semver') && fs.readFileSync(manifestPath, 'utf8') === manifestBefore,
+    malformed.stderr.trim()
+  )
+
+  // The repo's own READMEs carry no literal version today (the release badge is
+  // dynamic), so the rewrite runs on a throwaway copy: the tag form keeps its
+  // `v`, and a neighbouring longer number (11.1.9 / 1.1.90) is left alone.
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'rtmp-bump-'))
+  try {
+    fs.mkdirSync(path.join(sandbox, 'scripts'))
+    fs.mkdirSync(path.join(sandbox, 'docs'))
+    fs.copyFileSync(script, path.join(sandbox, 'scripts', 'bump-version.mjs'))
+    fs.copyFileSync(manifestPath, path.join(sandbox, 'package.json'))
+    fs.writeFileSync(path.join(sandbox, 'README.md'), `# Demo\n\n当前版本 ${version} 可用，旧版 v${version} 已废弃。\n不要把 1${version} 或 ${version}0 当成版本。\n`)
+    fs.writeFileSync(path.join(sandbox, 'docs', 'README.en.md'), `Version ${version} is current.\n`)
+    fs.writeFileSync(path.join(sandbox, 'docs', 'README.ja.md'), `現在のバージョンは v${version} です。\n`)
+    const target = '999.0.0'
+    const bump = await run(process.execPath, [path.join(sandbox, 'scripts', 'bump-version.mjs'), '--set', target, '--yes'])
+    const bumped = JSON.parse(fs.readFileSync(path.join(sandbox, 'package.json'), 'utf8')).version
+    const readme = fs.readFileSync(path.join(sandbox, 'README.md'), 'utf8')
+    const en = fs.readFileSync(path.join(sandbox, 'docs', 'README.en.md'), 'utf8')
+    const ja = fs.readFileSync(path.join(sandbox, 'docs', 'README.ja.md'), 'utf8')
+    record(
+      'bump rewrites the same version in all three READMEs',
+      bump.code === 0 &&
+        bumped === target &&
+        readme.includes(`当前版本 ${target}`) &&
+        readme.includes(`v${target}`) &&
+        readme.includes(`1${version}`) &&
+        readme.includes(`${version}0`) &&
+        en.includes(target) &&
+        ja.includes(`v${target}`),
+      bump.code === 0 ? `${bumped}, READMEs updated, neighbours untouched` : bump.stderr.trim()
+    )
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true })
+  }
 }
 
 console.log('\n=== 2. media probing ===')

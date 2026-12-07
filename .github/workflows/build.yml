@@ -24,7 +24,7 @@
 # Apple-silicon build keeps the bare `mac` name.
 #
 # It stops at the artifact on purpose. A merge to `main` is a build, not a
-# publication; attaching to a release is `release.yml`'s job.
+# publication; `release.yml` builds from a version tag and drafts the release.
 #
 # Jobs: the shared gate (`checks.yml` — typecheck plus the backend test suite, on
 # Ubuntu), then one packaging job per Windows/Linux architecture plus the macOS

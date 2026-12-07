@@ -1,10 +1,11 @@
 # The gate every other workflow starts with, in one place.
 #
-# `build.yml` (push to `main`, manual) and `release.yml` (release created) used to
-# carry a byte-identical `checks` job each, so the two always drifted apart. They
-# now both `uses:` this file, and the only thing either of them owns is what
-# happens AFTER the gate: build.yml stops at the artifact, release.yml attaches it
-# to the release. Nothing here builds or uploads — it is pass/fail only.
+# `build.yml` (push to `main`, manual) and `release.yml` (version tag pushed) used
+# to carry a byte-identical `checks` job each, so the two always drifted apart.
+# They now both `uses:` this file, and the only thing either of them owns is what
+# happens AFTER the gate: build.yml stops at the artifact, release.yml builds from
+# the tag and drafts the release with the archives. Nothing here builds or
+# uploads — it is pass/fail only.
 #
 # Two gates, in this order:
 #   1. typecheck  — `pnpm typecheck` (node + web projects)

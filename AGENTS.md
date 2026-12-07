@@ -43,13 +43,13 @@ Electron + React + TS：本地视频（可带字幕）经系统 FFmpeg 重编码
 
 ```text
 src/shared/      类型契约 · 默认值 · i18n 文案表 · 推流目标/协议拼接
-scripts/         build-info.mjs（编译前写 build-info.json，应用从它读版本）
+scripts/         build-info.mjs（编译前写 build-info.json，应用从它读版本）· bump-version.mjs（pnpm bump：改 package.json 与三份 README 里的同一版本号，并打印打 tag 的步骤）
 src/main/        入口 · IPC · FFmpeg 探测/命令构建 · 串流引擎 · 存储 · obs-websocket
 src/preload/     window.streamer
 src/renderer/    React 界面（Tailwind v4 + shadcn/ui）
 test/            自动化验证（unit / e2e 两个入口）
 build/           图标 · data-placeholder（打包成程序目录的 Data/）
-.github/workflows/  checks.yml（门禁）· build.yml（产物）· release.yml（附 release）
+.github/workflows/  checks.yml（门禁）· build.yml（产物）· release.yml（tag → draft release）
 ```
 
 ## 命令
@@ -64,6 +64,7 @@ pnpm run test:unit  # 纯 Node：命令构建 + 真实转码/字幕 + 本地推�
 pnpm run test:e2e   # Electron + CDP；可只跑指定套件：pnpm run test:e2e ui presets
 pnpm run test:ci    # typecheck → build → unit → e2e
 pnpm dist           # Windows x64 绿色版
+pnpm bump           # 改 package.json 与三份 README 里的版本号，打印提交与打 tag 的命令（--check 只扫描）
 ```
 
 `dev` / `build` / `dist` 先跑 `scripts/build-info.mjs`：把 package.json 版本、commit 前 10 位、是否 nightly（编译 commit 无 tag 即 nightly）与构建时间写进 `build-info.json`，应用从它读版本（`src/main/buildInfo.ts`）。
@@ -139,15 +140,15 @@ pnpm exec electron-builder --mac   --x64 --dir --config electron-builder.config.
 
 `test:unit` 与 `test:e2e` 全绿是提交前提；断言数量随功能增长，以实际输出为准。
 
-- **unit**（纯 Node，不需要先 build）：命令构建（字幕滤镜转义、分辨率三态与取偶、CBR / VBR / CRF、HEVC profile / x265 私有参数、像素格式与硬件编码器映射、协议目标 / 密钥拼接、音画与字幕延迟）；真的执行生成的命令再解码校验；字幕烧录（外挂与内嵌轨，`signalstats` 验证字形像素）；缺轨补轨；编码缓冲上限实测；本地推流；obs-websocket 端点；三语言文案表键集 / 占位符 / 空值。
+- **unit**（纯 Node，不需要先 build）：命令构建（字幕滤镜转义、分辨率三态与取偶、CBR / VBR / CRF、HEVC profile / x265 私有参数、像素格式与硬件编码器映射、协议目标 / 密钥拼接、音画与字幕延迟）；真的执行生成的命令再解码校验；字幕烧录（外挂与内嵌轨，`signalstats` 验证字形像素）；缺轨补轨；编码缓冲上限实测；本地推流；obs-websocket 端点；三语言文案表键集 / 占位符 / 空值；`pnpm bump` 的 `--check`、演练不写盘、拒绝回退与三份 README 的版本引用同步。
 - **e2e**（Electron + CDP，需要 `out/`）：`ui`（启动、播放列表与字幕恢复、开始 / 停止、跳转、语言切换落盘、日志面板）、`features`（拖入、串流中锁定、密钥掩码、日志留存、流选择诊断）、`presets`（保存 / 套用 / 改名 / 删除、obs-websocket 配置落盘与还原）、`layout`（切选项卡播放区不位移）、`datadir`（开发构建写在程序目录且不写 Roaming）、`engine` 与 `enginebuffered`（两条管道）。
 - 端到端都用 `ffmpeg -listen 1` 当下游，不需要外部流媒体服务；套件带看门狗（超时杀残留进程并以 3 退出）；被测应用带 `STREAMER_E2E=1`（窗口移出屏幕 + 点击穿透）。
 - **`test/` 只放反复运行的测试**：一次性探索 / 诊断 / 修复脚本用完删掉。允许留下两个入口与套件、`harness*.mjs`、`build-bundles.mjs`、`make-fixtures.mjs`、`obs-websocket.mjs`、`engine-run.cjs`，以及被本文明确引用的工具。新增 helper 前先确认现有测试覆盖不了；生成物（`*.bundle.mjs`、fixture、`*.json` 报告、截图）由 `.gitignore` 覆盖，不要提交。
-- **CI**：`checks.yml` 是唯一门禁（`pnpm typecheck` + `test:unit`，Ubuntu 上装 `ffmpeg` 与 `libavcodec-extra`），`build.yml` 与 `release.yml` 都 `uses:` 它。`build.yml`（push main / 手动）打 zip → artifact，**不碰 release**；`release.yml`（release created）把同样的 zip 附到 release。artifact 只放最终 zip。
+- **CI**：`checks.yml` 是唯一门禁（`pnpm typecheck` + `test:unit`，Ubuntu 上装 `ffmpeg` 与 `libavcodec-extra`），`build.yml` 与 `release.yml` 都 `uses:` 它。`build.yml`（push main / 手动）打 zip → artifact，**不碰 release**。`release.yml` 只由 `v*.*.*` tag 触发：tag 必须等于 `v` + `package.json` 版本，然后打包、给每个 zip 签 provenance、建 **draft release**（正文是 release note 占位 + compare 链接 + 各 zip 的 attestation 链接），在网页上补完 release note 再发布。发版顺序是 `pnpm bump`（改 `package.json` 与三份 README 里出现的同一版本号，并打印提交 / 打 tag 的命令；`--check` 只扫描并校验与最近 tag 的关系）→ 提交 → 打 tag 并 push；**不要在网页上「新建 release」**，那不会触发构建。打包 job 用 `fetch-depth: 0` 把 tag 一起取下来，`build-info.mjs` 才会把构建标成 release（浅克隆会标 nightly）；artifact 里放 zip 与 attestation 文本，用户可用 `gh attestation verify` 核对来源。
 - **打包矩阵**：Windows / Linux 各 amd64、arm64 在 Ubuntu leg 上交叉编译（产物名用 amd64，electron-builder 参数是 x64）；macOS 在 `macos-latest` 上出 `mac-intel` 与裸 `mac` 两个 leg（Intel 版由 Apple 芯片交叉编译）。`build.yml` 与 `release.yml` 的矩阵必须同步改。
 
 ## Release note
 
 发版时输出英文 release note，分类固定为 `UI`（用户可见的变化）/ `Backend`（引擎、IPC、存储、命令构建）/ `CI/CD`（workflow 与流水线）/ `Chores`（清理与重构）/ `Docs`，某类没有内容就整类省略。
 
-每条一句，说清「改了什么、对谁有影响」；不写原因、不贴 diff、不写验证小节。功能开发与移除都要写。破坏性变更、需要用户手动操作的、以及未验证的部分，各自单独一条并在句子里点明。版本号只写在 `package.json`（`build-info.json` 由脚本生成），release note 里不要复制。
+每条一句，说清「改了什么、对谁有影响」；不写原因、不贴 diff、不写验证小节。功能开发与移除都要写。破坏性变更、需要用户手动操作的、以及未验证的部分，各自单独一条并在句子里点明。版本号只在 `package.json` 定义（三份 README 里引用同一版本号时由 `pnpm bump` 同步；`build-info.json` 由脚本生成），release note 里不要复制。

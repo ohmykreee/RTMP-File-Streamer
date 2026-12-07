@@ -21,6 +21,7 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "build": "node scripts/build-info.mjs && electron-vite build",
     "dist": "node scripts/build-info.mjs && electron-vite build && electron-builder --win --x64 --dir --config electron-builder.config.cjs",
+    "bump": "node scripts/bump-version.mjs",
     "test:unit": "node test/unit.mjs",
     "test:e2e": "node test/e2e.mjs",
     "test:ci": "pnpm run typecheck && pnpm run build && pnpm run test:unit && pnpm run test:e2e",
