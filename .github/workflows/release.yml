@@ -377,17 +377,18 @@ jobs:
           cat release-body.md
 
       # The draft is created as this repository's own GitHub App (`kre3-helper`,
-      # App ID 6101271, installed on this repository only) instead of as
-      # `github-actions[bot]`, so the release author is the App. The App ID is
-      # public; the only secret is `RELEASE_APP_PRIVATE_KEY` (the App's .pem).
-      # The installation token is narrowed to this repository and to
-      # `contents: write`, and is revoked when the job ends. AGENTS.md has the
-      # one-time App setup.
+      # Client ID Iv23liktMcC3OKJP80EW, installed on this repository only)
+      # instead of as `github-actions[bot]`, so the release author is the App.
+      # The Client ID is public — GitHub now recommends it over the App ID for
+      # installation tokens, and `app-id` is deprecated on this action. The only
+      # secret is `RELEASE_APP_PRIVATE_KEY` (the App's .pem). The installation
+      # token is narrowed to this repository and to `contents: write`, and is
+      # revoked when the job ends. AGENTS.md has the one-time App setup.
       - name: Create a release token for the App
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: 6101271
+          client-id: Iv23liktMcC3OKJP80EW
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
